@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ricochet Arena: 10 Max</title>
+<meta name="claude:search" content="Gioco arcade d’azione top-down tutti contro tutti fino a 10 giocatori o bot. Si gioca con un laser di precisione che rimbalza su muri e pannelli angolati, con pad di rimbalzo e boost di velocità. Ricorda uno shooter arena in stile arcade con classifica finale.">
+<style>
+:root{--bg:#0b0e17;--panel:#141a29;--line:#26304a;--tx:#e8edf8;--mut:#8b97b5;--acc:#33e1ff;--hot:#ff3d81;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+h1,h2,.big{font-family:Impact,"Arial Black",sans-serif;font-style:italic;text-transform:uppercase;letter-spacing:.04em;margin:0}
+#app{display:flex;gap:12px;padding:10px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+#stage{position:relative;flex:1 1 640px;max-width:1000px}
+canvas{width:100%;display:block;background:#0e1322;border:2px solid var(--line);border-radius:10px;aspect-ratio:1000/640;touch-action:none}
+#top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#timer{font-size:34px;color:var(--acc)}
+#side{flex:0 0 220px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+.row{display:flex;align-items:center;gap:8px;padding:4px 2px;font-size:14px;border-bottom:1px solid #1c2438}
+.dot{width:12px;height:12px;border-radius:50%}
+.row b{margin-left:auto}
+.hint{color:var(--mut);font-size:12px;margin-top:8px;line-height:1.5}
+.ov{position:fixed;inset:0;background:rgba(5,7,12,.88);display:flex;align-items:center;justify-content:center;z-index:5;padding:12px;overflow:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;max-width:640px;width:100%}
+.card h1{font-size:40px;color:var(--acc)}
+.card h1 span{color:var(--hot)}
+label{display:flex;justify-content:space-between;align-items:center;margin:14px 0 4px;color:var(--mut);font-size:14px;gap:10px}
+select,input[type=range]{width:55%;background:#0e1322;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px}
+button{font:inherit;cursor:pointer;background:var(--acc);color:#04101a;border:0;border-radius:10px;padding:12px 22px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;margin-top:18px;margin-right:8px}
+button.alt{background:transparent;color:var(--tx);border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
+th{color:var(--mut);font-weight:600;text-align:right;padding:6px}th:nth-child(-n+2){text-align:left}
+td{padding:6px;text-align:right;border-top:1px solid #1c2438}td:nth-child(-n+2){text-align:left}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div id="app">
+ <div id="stage">
+  <div id="top"><h2 style="font-size:20px">Ricochet <span style="color:var(--hot)">Arena</span> · 10 Max</h2><div id="timer" class="big">1:30</div></div>
+  <canvas id="cv" width="1000" height="640"></canvas>
+ </div>
+ <div id="side"><h2 style="font-size:16px;margin-bottom:6px">Punteggi</h2><div id="sb"></div>
+  <div class="hint">Kill +100 · centro (critico) +50 · colpo rimbalzato +50.<br>Colpo a vuoto: ricarica lunga. Esc = menu.</div></div>
+</div>
+
+<div id="menu" class="ov"><div class="card">
+ <h1>Ricochet <span>Arena</span></h1><div style="color:var(--mut)">10 Max · tutti contro tutti · mira e movimento</div>
+ <label>Partecipanti totali <span id="nv">6</span><input id="np" type="range" min="2" max="10" value="6"></label>
+ <label>Giocatori umani <select id="nh"><option value="0">0 (solo bot)</option><option value="1" selected>1</option><option value="2">2 (tastiera condivisa)</option></select></label>
+ <label>Durata round <select id="dur"><option value="60">60 s</option><option value="90" selected>90 s</option><option value="120">120 s</option></select></label>
+ <label>Livello bot <select id="lv"><option value="0">Facile</option><option value="1" selected>Medio</option><option value="2">Difficile</option></select></label>
+ <div class="hint"><b>P1:</b> WASD muovi · mouse mira · click/Spazio spara.<br><b>P2:</b> frecce muovi · , e . ruotano la mira · Invio spara.<br>I raggi rimbalzano su muri e pannelli azzurri. Pad magenta = lancio, anelli gialli = boost velocità.</div>
+ <button id="go">Inizia match</button>
+</div></div>
+
+<div id="end" class="ov hide"><div class="card">
+ <h1 style="font-size:32px">Classifica <span>finale</span></h1>
+ <table id="tb"></table>
+ <button id="again">Rivincita</button><button id="tomenu" class="alt">Menu</button>
+</div></div>
+
+<script>
+"use strict";
+const W=1000,H=640,R=14,INF=1e9;
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+const $=id=>document.getElementById(id);
+const COL=["#ff4d6d","#4dd2ff","#ffd24d","#7dff6b","#c77dff","#ff9a3c","#2dffc4","#ff6bd6","#9aa8ff","#f1f1f1"];
+const LV=[{turn:3,err:.22,react:.7},{turn:5.5,err:.09,react:.4},{turn:10,err:.025,react:.18}];
+// ---------- audio ----------
+let AC=null;
+function snd(f,d,type,vol,to){if(!AC)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+d)}
+const sFire=()=>snd(900,.12,"sawtooth",.05,200),sHit=()=>{snd(300,.25,"square",.09,60);snd(1200,.15,"triangle",.06,1800)},
+sBank=()=>{sHit();snd(1500,.3,"sine",.07,2600)},sPad=()=>snd(180,.25,"sine",.12,700),sBoost=()=>snd(400,.3,"sawtooth",.05,1000),
+sMiss=()=>snd(160,.1,"square",.04,90),sSpawn=()=>snd(500,.2,"triangle",.05,900);
+// ---------- mappa ----------
+const RECTS=[[450,270,100,100],[200,150,80,40],[720,150,80,40],[200,450,80,40],[720,450,80,40],[120,290,30,60],[850,290,30,60],[470,90,60,24],[470,526,60,24]];
+const PANELS=[[310,290,360,340],[640,290,690,340],[390,130,440,170],[560,470,610,510]];
+const PADS=[[110,200,1,.3],[890,440,-1,-.3],[890,200,-1,.3],[110,440,1,-.3]].map(a=>{const l=Math.hypot(a[2],a[3]);return{x:a[0],y:a[1],dx:a[2]/l,dy:a[3]/l}});
+const BOOSTS=[[500,200],[500,440],[250,330],[750,310]];
+const SPAWNS=[[60,60],[500,45],[940,60],[60,330],[940,330],[60,590],[500,595],[940,590],[300,230],[700,410]];
+const SEGS=[[0,0,W,0],[W,0,W,H],[W,H,0,H],[0,H,0,0]].map(s=>({x1:s[0],y1:s[1],x2:s[2],y2:s[3]}));
+RECTS.forEach(([x,y,w,h])=>{[[x,y,x+w,y],[x+w,y,x+w,y+h],[x+w,y+h,x,y+h],[x,y+h,x,y]].forEach(s=>SEGS.push({x1:s[0],y1:s[1],x2:s[2],y2:s[3]}))});
+PANELS.forEach(s=>SEGS.push({x1:s[0],y1:s[1],x2:s[2],y2:s[3],p:1}));
+// ---------- stato ----------
+let P=[],beams=[],parts=[],floats=[],feed=[],timeLeft=0,state="menu",shake=0,cfg={},last=0,sbT=0;
+const keys={};let mouse={x:500,y:320},want1=false,want2=false;
+function mk(i,human,name){return{id:i,name,color:COL[i],human,x:0,y:0,vx:0,vy:0,a:0,alive:true,respawn:0,inv:0,cd:0,boost:0,padcd:0,score:0,kills:0,deaths:0,shots:0,hits:0,crits:0,banks:0,bot:{t:0,wp:null,sd:1,sdT:0,err:0,errT:0,react:0,tg:null}}}
+function start(){
+ AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume&&AC.resume();
+ cfg={n:+$("np").value,h:Math.min(+$("nh").value,+$("np").value),dur:+$("dur").value,lv:+$("lv").value};
+ P=[];for(let i=0;i<cfg.n;i++){const h=i<cfg.h?i+1:0;P.push(mk(i,h,h?"P"+h:"BOT "+(i+1-cfg.h)))}
+ P.forEach(p=>spawn(p,true));beams=[];parts=[];floats=[];feed=[];timeLeft=cfg.dur;state="play";last=performance.now();
+ $("menu").classList.add("hide");$("end").classList.add("hide");
+}
+function spawn(p,first){
+ let best=0,bd=-1;SPAWNS.forEach((s,i)=>{let m=INF;P.forEach(q=>{if(q!==p&&q.alive)m=Math.min(m,Math.hypot(q.x-s[0],q.y-s[1]))});if(first)m=(i===p.id?INF:0);m+=Math.random()*60;if(m>bd){bd=m;best=i}});
+ const s=SPAWNS[best];p.x=s[0];p.y=s[1];p.vx=p.vy=0;p.alive=true;p.inv=2;p.cd=.3;p.a=Math.atan2(H/2-p.y,W/2-p.x);if(!first)sSpawn();
+ burst(p.x,p.y,p.color,14,160);
+}
+// ---------- geometria ----------
+function segHit(ox,oy,dx,dy,s){const ex=s.x2-s.x1,ey=s.y2-s.y1,den=dx*ey-dy*ex;if(Math.abs(den)<1e-9)return INF;const ax=s.x1-ox,ay=s.y1-oy,t=(ax*ey-ay*ex)/den,u=(ax*dy-ay*dx)/den;return t>1e-3&&u>=0&&u<=1?t:INF}
+function circHit(ox,oy,dx,dy,c,r){const fx=ox-c.x,fy=oy-c.y,b=fx*dx+fy*dy,cc=fx*fx+fy*fy-r*r,disc=b*b-cc;if(disc<0||cc<=0)return INF;const t=-b-Math.sqrt(disc);return t>1e-3?t:INF}
+function los(a,b){const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);for(const s of SEGS)if(segHit(a.x,a.y,dx/d,dy/d,s)<d)return false;return true}
+function trace(p,a,maxB,len){
+ let ox=p.x,oy=p.y,dx=Math.cos(a),dy=Math.sin(a),rem=len;const pts=[[ox,oy]];let res=null;
+ for(let b=0;b<=maxB&&rem>0;b++){
+  let tw=INF,ws=null;for(const s of SEGS){const t=segHit(ox,oy,dx,dy,s);if(t<tw){tw=t;ws=s}}
+  let tp=INF,tg=null;for(const q of P){if(q===p||!q.alive||q.inv>0)continue;const t=circHit(ox,oy,dx,dy,q,R);if(t<tp){tp=t;tg=q}}
+  if(tp<tw&&tp<=rem){pts.push([ox+dx*tp,oy+dy*tp]);const cr=Math.abs((tg.x-ox)*dy-(tg.y-oy)*dx);res={t:tg,b,crit:cr<R*.38};break}
+  const clip=tw>=rem;const tt=Math.min(tw,rem);ox+=dx*tt;oy+=dy*tt;pts.push([ox,oy]);rem-=tt;if(clip||!ws)break;
+  let nx=-(ws.y2-ws.y1),ny=ws.x2-ws.x1;const l=Math.hypot(nx,ny);nx/=l;ny/=l;const dt=dx*nx+dy*ny;dx-=2*dt*nx;dy-=2*dt*ny;
+  const sg=dt>0?-1:1;ox+=nx*sg*.5;oy+=ny*sg*.5;
+ }
+ return{pts,res};
+}
+// ---------- effetti ----------
+function burst(x,y,c,n,sp){for(let i=0;i<n;i++){const a=Math.random()*6.283,v=sp*(.3+Math.random());parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:.5+Math.random()*.4,c})}}
+function say(t){feed.unshift({t,l:5});feed.length=Math.min(feed.length,4)}
+// ---------- sparo ----------
+function fire(p){
+ const {pts,res}=trace(p,p.a,3,1600);p.shots++;sFire();
+ beams.push({pts,c:p.color,l:.28,crit:res&&res.crit});
+ const e=pts[1];burst(e[0],e[1],p.color,3,60);
+ if(!res){p.cd=1.1;sMiss();return}
+ p.cd=.35;p.hits++;const t=res.t;let pt=100,tag="";
+ if(res.crit){pt+=50;p.crits++;tag+=" CRITICO"}
+ if(res.b>0){pt+=50;p.banks++;tag+=" RIMBALZO"}
+ p.score+=pt;p.kills++;t.alive=false;t.deaths++;t.respawn=2;
+ burst(t.x,t.y,t.color,36,320);burst(t.x,t.y,"#fff",10,200);shake=Math.max(shake,res.crit?14:9);
+ res.b>0?sBank():sHit();floats.push({x:t.x,y:t.y-18,t:"+"+pt+tag,c:p.color,l:1.2});
+ say(p.name+" › "+t.name+tag);
+}
+// ---------- bot ----------
+const angd=(a,b)=>{let d=b-a;while(d>Math.PI)d-=6.283;while(d<-Math.PI)d+=6.283;return d};
+function ai(p,dt){
+ const b=p.bot,L=LV[cfg.lv];let mx=0,my=0,tg=null,bd=INF;b.t-=dt;b.sdT-=dt;b.errT-=dt;
+ P.forEach(q=>{if(q!==p&&q.alive&&q.inv<=0){const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<bd&&los(p,q)){bd=d;tg=q}}});
+ if(b.sdT<=0){b.sd=Math.random()<.5?-1:1;b.sdT=.5+Math.random()*.8}
+ if(tg){
+  if(b.tg!==tg){b.tg=tg;b.react=L.react}b.react-=dt;
+  if(b.errT<=0){b.err=(Math.random()-.5)*2*L.err;b.errT=.35}
+  const ang=Math.atan2(tg.y-p.y,tg.x-p.x),w=ang+b.err,d=angd(p.a,w);
+  p.a+=Math.sign(d)*Math.min(Math.abs(d),L.turn*dt);
+  if(b.react<=0&&p.cd<=0&&Math.abs(angd(p.a,w))<.03)fire(p);
+  const rad=bd>380?1:bd<170?-1:0;mx=Math.cos(ang)*rad-Math.sin(ang)*b.sd;my=Math.sin(ang)*rad+Math.cos(ang)*b.sd;
+ }else{
+  b.tg=null;
+  if(!b.wp||b.t<=0||Math.hypot(b.wp[0]-p.x,b.wp[1]-p.y)<25){b.wp=Math.random()<.3?BOOSTS[Math.random()*4|0]:[60+Math.random()*880,60+Math.random()*520];b.t=2+Math.random()*2}
+  const ang=Math.atan2(b.wp[1]-p.y,b.wp[0]-p.x);mx=Math.cos(ang);my=Math.sin(ang);const d=angd(p.a,ang);p.a+=Math.sign(d)*Math.min(Math.abs(d),L.turn*dt);
+ }
+ return[mx,my];
+}
+// ---------- aggiornamento ----------
+function collide(p){
+ for(let it=0;it<2;it++)for(const s of SEGS){
+  const ex=s.x2-s.x1,ey=s.y2-s.y1,t=Math.max(0,Math.min(1,((p.x-s.x1)*ex+(p.y-s.y1)*ey)/(ex*ex+ey*ey))),cx=s.x1+ex*t,cy=s.y1+ey*t;
+  const dx=p.x-cx,dy=p.y-cy,d=Math.hypot(dx,dy);if(d<R&&d>1e-4){p.x+=dx/d*(R-d);p.y+=dy/d*(R-d)}
+ }
+ p.x=Math.max(R,Math.min(W-R,p.x));p.y=Math.max(R,Math.min(H-R,p.y));
+}
+function update(dt){
+ timeLeft-=dt;if(timeLeft<=0){finish();return}
+ for(const p of P){
+  if(!p.alive){p.respawn-=dt;if(p.respawn<=0)spawn(p);continue}
+  p.inv-=dt;p.cd-=dt;p.boost-=dt;p.padcd-=dt;let mx=0,my=0;
+  if(p.human===1){mx=(keys.d?1:0)-(keys.a?1:0);my=(keys.s?1:0)-(keys.w?1:0);p.a=Math.atan2(mouse.y-p.y,mouse.x-p.x);if(want1&&p.cd<=0)fire(p)}
+  else if(p.human===2){mx=(keys.arrowright?1:0)-(keys.arrowleft?1:0);my=(keys.arrowdown?1:0)-(keys.arrowup?1:0);p.a+=((keys["."]?1:0)-(keys[","]?1:0))*4.2*dt;if(want2&&p.cd<=0)fire(p)}
+  else[mx,my]=ai(p,dt);
+  const m=Math.hypot(mx,my);if(m>0){mx/=m;my/=m}
+  const sp=230*(p.boost>0?1.8:1);
+  for(let i=0;i<2;i++){p.x+=(mx*sp+p.vx)*dt/2;p.y+=(my*sp+p.vy)*dt/2;collide(p)}
+  const dec=Math.exp(-3.2*dt);p.vx*=dec;p.vy*=dec;
+  if(p.boost>0&&Math.random()<.6)parts.push({x:p.x,y:p.y,vx:0,vy:0,l:.3,c:"#ffd24d"});
+  for(const q of PADS)if(p.padcd<=0&&Math.hypot(p.x-q.x,p.y-q.y)<R+20){p.vx=q.dx*950;p.vy=q.dy*950;p.padcd=.6;sPad();burst(q.x,q.y,"#ff3d81",16,200)}
+  for(const q of BOOSTS)if(Math.hypot(p.x-q[0],p.y-q[1])<R+18&&p.boost<1.8){p.boost=2.4;sBoost()}
+ }
+ beams.forEach(b=>b.l-=dt);beams=beams.filter(b=>b.l>0);
+ parts.forEach(q=>{q.x+=q.vx*dt;q.y+=q.vy*dt;q.vx*=.95;q.vy*=.95;q.l-=dt});parts=parts.filter(q=>q.l>0);
+ floats.forEach(f=>{f.y-=25*dt;f.l-=dt});floats=floats.filter(f=>f.l>0);
+ feed.forEach(f=>f.l-=dt);feed=feed.filter(f=>f.l>0);shake*=Math.exp(-9*dt);
+}
+// ---------- disegno ----------
+function draw(){
+ ctx.save();ctx.clearRect(0,0,W,H);
+ if(shake>.3)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ ctx.fillStyle="#0e1322";ctx.fillRect(0,0,W,H);ctx.strokeStyle="#161e33";ctx.lineWidth=1;
+ for(let x=0;x<=W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
+ for(let y=0;y<=H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ const tm=performance.now()/1000;
+ BOOSTS.forEach(q=>{ctx.strokeStyle="#ffd24d";ctx.lineWidth=3;ctx.beginPath();ctx.arc(q[0],q[1],18+Math.sin(tm*4)*2,0,6.283);ctx.stroke();ctx.fillStyle="#ffd24d";ctx.font="bold 18px sans-serif";ctx.textAlign="center";ctx.fillText("»",q[0],q[1]+6)});
+ PADS.forEach(q=>{ctx.fillStyle="#ff3d81";ctx.beginPath();ctx.arc(q.x,q.y,20,0,6.283);ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x-q.dx*9,q.y-q.dy*9);ctx.lineTo(q.x+q.dx*10,q.y+q.dy*10);ctx.stroke();ctx.beginPath();ctx.arc(q.x,q.y,24+Math.sin(tm*5)*2,0,6.283);ctx.strokeStyle="#ff3d8188";ctx.stroke()});
+ ctx.fillStyle="#d8e0f0";ctx.strokeStyle="#ffffff";ctx.lineWidth=2;RECTS.forEach(r=>{ctx.fillRect(r[0],r[1],r[2],r[3]);ctx.strokeRect(r[0],r[1],r[2],r[3])});
+ ctx.lineCap="round";ctx.shadowColor="#33e1ff";ctx.shadowBlur=12;ctx.strokeStyle="#33e1ff";ctx.lineWidth=6;
+ PANELS.forEach(s=>{ctx.beginPath();ctx.moveTo(s[0],s[1]);ctx.lineTo(s[2],s[3]);ctx.stroke()});ctx.shadowBlur=0;
+ // linea di mira per umani
+ P.forEach(p=>{if(p.human&&p.alive){const {pts}=trace(p,p.a,1,700);ctx.strokeStyle=p.color+"66";ctx.lineWidth=1;ctx.setLineDash([6,6]);ctx.beginPath();pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.stroke();ctx.setLineDash([])}});
+ beams.forEach(b=>{const k=b.l/.28;ctx.shadowColor=b.c;ctx.shadowBlur=16;ctx.strokeStyle=b.c;ctx.lineWidth=(b.crit?7:4)*k+1;ctx.beginPath();b.pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.stroke();ctx.shadowBlur=0;ctx.strokeStyle="#fff";ctx.lineWidth=1.5*k+.5;ctx.stroke()});
+ parts.forEach(q=>{ctx.globalAlpha=Math.max(0,q.l*1.6);ctx.fillStyle=q.c;ctx.fillRect(q.x-2,q.y-2,4,4)});ctx.globalAlpha=1;
+ P.forEach(p=>{
+  if(!p.alive)return;
+  const fl=p.inv>0&&Math.floor(tm*14)%2;ctx.globalAlpha=fl?.35:1;
+  ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,R,0,6.283);ctx.fill();ctx.strokeStyle="#0b0e17";ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle="#fff";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x+Math.cos(p.a)*(R+8),p.y+Math.sin(p.a)*(R+8));ctx.stroke();
+  ctx.fillStyle="#0b0e17";ctx.font="bold 11px sans-serif";ctx.textAlign="center";ctx.fillText(p.human?p.human:p.id+1,p.x,p.y+4);ctx.globalAlpha=1;
+  if(p.inv>0){ctx.strokeStyle="#ffffffaa";ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,R+6,0,6.283);ctx.stroke()}
+  if(p.cd>0){ctx.strokeStyle="#ff3d81";ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.x,p.y,R+4,-1.57,-1.57+6.283*Math.min(1,p.cd/1.1));ctx.stroke()}
+  if(p.boost>0){ctx.strokeStyle="#ffd24d";ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,R+9,0,6.283);ctx.stroke()}
+ });
+ ctx.textAlign="center";ctx.font="bold 15px sans-serif";floats.forEach(f=>{ctx.globalAlpha=Math.min(1,f.l);ctx.fillStyle=f.c;ctx.fillText(f.t,f.x,f.y)});ctx.globalAlpha=1;
+ ctx.textAlign="left";ctx.font="13px sans-serif";feed.forEach((f,i)=>{ctx.globalAlpha=Math.min(1,f.l);ctx.fillStyle="#e8edf8";ctx.fillText(f.t,12,24+i*18)});ctx.globalAlpha=1;
+ ctx.restore();
+}
+function sorted(){return[...P].sort((a,b)=>b.score-a.score||b.kills-a.kills||a.deaths-b.deaths)}
+function hud(){
+ const t=Math.max(0,Math.ceil(timeLeft));$("timer").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");
+ $("sb").innerHTML=sorted().map(p=>`<div class="row"><span class="dot" style="background:${p.color}"></span>${p.name}<span style="color:var(--mut);font-size:12px">${p.kills}/${p.deaths}</span><b>${p.score}</b></div>`).join("");
+}
+function finish(){
+ state="end";sFire();
+ $("tb").innerHTML="<tr><th>#</th><th>Giocatore</th><th>Punti</th><th>Elim.</th><th>Morti</th><th>Rimb.</th><th>Crit.</th><th>Mira</th></tr>"+
+ sorted().map((p,i)=>`<tr><td>${i+1}</td><td><span class="dot" style="background:${p.color};display:inline-block;vertical-align:middle;margin-right:6px"></span>${p.name}</td><td><b>${p.score}</b></td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.banks}</td><td>${p.crits}</td><td>${p.shots?Math.round(p.hits/p.shots*100):0}% (${p.hits}/${p.shots})</td></tr>`).join("");
+ $("end").classList.remove("hide");
+}
+function loop(now){
+ const dt=Math.min(.033,(now-last)/1000);last=now;
+ if(state==="play"){update(dt);sbT-=dt;if(sbT<=0){hud();sbT=.2}}
+ draw();requestAnimationFrame(loop);
+}
+// ---------- input ----------
+addEventListener("keydown",e=>{
+ const k=e.key.toLowerCase();keys[k]=true;
+ if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k))e.preventDefault();
+ if(k===" ")want1=true;if(k==="enter"&&state==="play")want2=true;
+ if(k==="escape"&&state==="play"){state="menu";$("menu").classList.remove("hide")}
+});
+addEventListener("keyup",e=>{const k=e.key.toLowerCase();keys[k]=false;if(k===" ")want1=false;if(k==="enter")want2=false});
+cv.addEventListener("mousemove",e=>{const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)/r.width*W;mouse.y=(e.clientY-r.top)/r.height*H});
+cv.addEventListener("mousedown",e=>{e.preventDefault();want1=true});
+addEventListener("mouseup",()=>{want1=false});
+cv.addEventListener("contextmenu",e=>e.preventDefault());
+$("np").oninput=()=>$("nv").textContent=$("np").value;
+$("go").onclick=start;$("again").onclick=start;
+$("tomenu").onclick=()=>{$("end").classList.add("hide");$("menu").classList.remove("hide")};
+requestAnimationFrame(t=>{last=t;loop(t)});
+</script>
+</body>
+</html>
